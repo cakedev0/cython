@@ -104,8 +104,13 @@ cdef extern from *:
         Py_ssize_t shape, Py_ssize_t stride, Py_ssize_t suboffset,
         int dim, int new_ndim, int *suboffset_dim,
         Py_ssize_t start, Py_ssize_t stop, Py_ssize_t step,
-        int have_start, int have_stop, int have_step,
-        bint is_slice) except -1 nogil
+        int have_start, int have_stop, int have_step) except -1 nogil
+
+    int index_memviewslice "__pyx_memoryview_index_memviewslice" (
+        {{memviewslice_name}} *dst,
+        Py_ssize_t shape, Py_ssize_t stride, Py_ssize_t suboffset,
+        int dim, int new_ndim, int suboffset_dim,
+        Py_ssize_t index) except -1 nogil
 
 
 cdef extern from "<stdlib.h>":
@@ -244,6 +249,13 @@ cdef class array:
 
     def __len__(self):
         return self._shape[0]
+
+    def __sizeof__(self):
+        size = object.__sizeof__(self)
+        size += 2 * self.ndim * sizeof(Py_ssize_t)
+        if self.data is not NULL and self.free_data:
+            size += self.len
+        return size
 
     def __getattr__(self, attr):
         return getattr(self.memview, attr)
@@ -699,7 +711,7 @@ cdef class memoryview:
 
 @cname('__pyx_memoryview_new')
 cdef memoryview_cwrapper(object o, int flags, bint dtype_is_object, const __Pyx_TypeInfo *typeinfo):
-    cdef memoryview result = memoryview(o, flags, dtype_is_object)
+    cdef memoryview result = memoryview.__new__(memoryview, o, flags, dtype_is_object)
     result.typeinfo = typeinfo
     return result
 
@@ -843,12 +855,10 @@ cdef memoryview memview_slice(memoryview memview, tuple indices):
     for dim, index in enumerate(indices):
         if PyIndex_Check(index):
             cindex = index
-            slice_memviewslice(
+            index_memviewslice(
                 p_dst, p_src.shape[dim], p_src.strides[dim], p_src.suboffsets[dim],
-                dim, new_ndim, p_suboffset_dim,
-                cindex, 0, 0, # start, stop, step
-                0, 0, 0, # have_{start,stop,step}
-                False)
+                dim, new_ndim, suboffset_dim,
+                cindex)
         elif index is None:
             p_dst.shape[new_ndim] = 1
             p_dst.strides[new_ndim] = 0
@@ -867,8 +877,7 @@ cdef memoryview memview_slice(memoryview memview, tuple indices):
                 p_dst, p_src.shape[dim], p_src.strides[dim], p_src.suboffsets[dim],
                 dim, new_ndim, p_suboffset_dim,
                 start, stop, step,
-                have_start, have_stop, have_step,
-                True)
+                have_start, have_stop, have_step)
             new_ndim += 1
 
     if isinstance(memview, _memoryviewslice):
